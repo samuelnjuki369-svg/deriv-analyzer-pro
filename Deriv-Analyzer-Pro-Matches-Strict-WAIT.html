@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1020">
+<title>Deriv Analyzer Pro — Matches & Differs</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d31;--panel2:#10182a;--line:#293650;--muted:#9aa8bf;--text:#edf3ff;--blue:#3678f5;--green:#27c981;--red:#ff6684;--amber:#f4bd58}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1180px;margin:auto;padding:22px}h1{font-size:clamp(24px,4vw,34px);margin:0}h2{font-size:18px;margin:0 0 14px}.sub{color:var(--muted);margin:7px 0 18px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:30px;padding:9px 13px;color:var(--muted)}.dot{width:9px;height:9px;border-radius:50%;background:var(--amber)}.dot.ok{background:var(--green)}.dot.bad{background:var(--red)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;margin-top:16px}
+.controls{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}label{display:block;color:var(--muted);font-size:13px;margin-bottom:7px}
+input,select,button{font:inherit;color:var(--text);background:#0e1628;border:1px solid var(--line);border-radius:11px;padding:12px;width:100%;min-height:46px}button{background:var(--blue);border:0;font-weight:700;cursor:pointer}button.secondary{background:#26344f}button:disabled{opacity:.5}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}.metric{background:var(--panel2);border:1px solid var(--line);border-radius:15px;padding:16px;min-height:112px}.metric small{display:block;color:var(--muted);margin-bottom:8px}.value{font-size:clamp(22px,3vw,30px);font-weight:800;overflow-wrap:anywhere}.green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}
+.two{display:grid;grid-template-columns:1.15fr .85fr;gap:14px}.taglist{display:flex;flex-wrap:wrap;gap:8px}.tag{background:#202d47;border:1px solid #344564;padding:7px 10px;border-radius:9px;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:600}
+canvas{width:100%;height:230px;display:block;background:#0e1628;border:1px solid var(--line);border-radius:12px}
+.note{color:var(--muted);font-size:12px;line-height:1.5}.signal{font-size:28px;font-weight:900;margin:8px 0}.statusline{color:var(--muted);font-size:13px;min-height:20px}
+@media(max-width:760px){main{padding:15px}.controls{grid-template-columns:1fr 1fr}.controls>div:first-child{grid-column:1/-1}.metrics{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}}
+@media(max-width:420px){.metrics{grid-template-columns:1fr 1fr}.panel{padding:14px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div><h1>Deriv Analyzer Pro</h1><div class="sub">Deriv digit analyzer · Matches only · Analysis only</div></div>
+    <div class="pill"><span id="dot" class="dot"></span><span id="connection">Not connected</span></div>
+  </div>
+
+  <section class="panel">
+    <div class="controls">
+      <div><label for="market">Market / symbol</label><select id="market"><option value="">Connect to load markets</option></select></div>
+      <div><label for="timeframe">Analysis timeframe</label><select id="timeframe"><option value="60">1 minute</option><option value="300" selected>5 minutes</option><option value="900">15 minutes</option><option value="3600">1 hour</option><option value="86400">1 day</option></select></div>
+      <div><label for="threshold">Signal filter</label><select id="threshold"><option value="strict" selected>Strict · WAIT unless filters pass</option></select></div>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:13px">
+      <button id="connect">Connect live market data</button>
+      <button id="refresh" class="secondary" disabled>Refresh analysis</button>
+    </div>
+    <div id="status" class="statusline" style="margin-top:10px">Connect to Deriv's public market-data feed. No account password or token is requested.</div>
+  </section>
+
+  <section class="metrics">
+    <div class="metric"><small>Latest price</small><div id="price" class="value">—</div><div id="priceTime" class="note">Waiting for feed</div></div>
+    <div class="metric"><small>Market direction</small><div id="direction" class="value">—</div><div id="emaText" class="note">EMA 9 / EMA 21</div></div>
+    <div class="metric"><small>RSI (14)</small><div id="rsi" class="value">—</div><div class="note">Calculated from candles</div></div>
+    <div class="metric"><small>Signal confidence</small><div id="confidence" class="value">—</div><div id="confidenceText" class="note">Requires enough candles</div></div>
+  </section>
+
+  <section class="panel">
+    <div class="top"><h2>Price chart</h2><span id="chartMeta" class="note">Historical candles load after connection</span></div>
+    <canvas id="chart" width="1000" height="260"></canvas>
+  </section>
+
+  <section class="two">
+    <div class="panel">
+      <h2>Signal analysis</h2>
+      <div id="signal" class="signal">WAIT — collecting data</div>
+      <div id="signalReason" class="note">Waiting for enough live tick history to evaluate digit patterns.</div>
+      <div class="metrics" style="grid-template-columns:repeat(2,1fr);margin-top:14px">
+        <div class="metric"><small>Matches signal</small><div id="matchSignal" class="value">WAIT</div><div id="matchDetail" class="note">Collecting tick history</div></div>
+        <div class="metric"><small>Predicted digit</small><div id="predictedDigit" class="value">—</div><div id="matchScore" class="note">No qualifying signal</div></div>
+        <div class="metric"><small>Entry spot / digit</small><div id="entrySpot" class="value">—</div><div id="entryDigit" class="note">Waiting for signal</div></div>
+        <div class="metric"><small>Exit spot / digit</small><div id="exitSpot" class="value">—</div><div id="exitDigit" class="note">Recorded at 20-second expiry</div></div>
+      </div>
+      <div class="metric" style="margin-top:12px;min-height:0"><small>Last digit · recent tick sample</small><div id="lastDigit" class="value">—</div><div id="digitStats" class="note">Waiting for live ticks</div></div>
+      <div class="metric" style="margin-top:14px;min-height:0">
+        <small>Signal expiry countdown</small>
+        <div id="expiryTimer" class="value amber" role="timer" aria-live="off">WAIT</div>
+        <div id="expiryDetail" class="note">A qualifying Matches signal runs for 20 seconds, then expires automatically.</div>
+      </div>
+      <div style="margin-top:14px"><label>Indicator checklist</label><div id="indicators" class="taglist"><span class="tag">Waiting for candles</span></div></div>
+    </div>
+    <div class="panel">
+      <h2>Market levels</h2>
+      <table><tbody>
+        <tr><th>Resistance</th><td id="resistance">—</td></tr>
+        <tr><th>Support</th><td id="support">—</td></tr>
+        <tr><th>MACD</th><td id="macd">—</td></tr>
+        <tr><th>ATR (14)</th><td id="atr">—</td></tr>
+        <tr><th>Last candle</th><td id="candle">—</td></tr>
+      </tbody></table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="top"><h2>Enabled contract types</h2><span id="contractCount" class="note">Select a market</span></div>
+    <div id="contracts" class="taglist"><span class="tag">Matches (DIGITMATCH) analysis only. Differs is not used.</span></div>
+    <p class="note" style="margin-top:12px">All other contract types are excluded from this analyzer. Matches is a Deriv digit contract (a type of binary option). Availability varies by market and jurisdiction. This page is analysis-only and never buys contracts or places trades.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Matches signal log</h2>
+    <table><thead><tr><th>Time</th><th>Market</th><th>Direction</th><th>Confidence</th><th>Result score</th></tr></thead><tbody id="history"><tr><td colspan="5" class="note">No signals recorded in this session.</td></tr></tbody></table>
+  </section>
+
+  <p class="note" style="margin:18px 3px">Analysis only. This tool displays Matches digit observations from recent ticks. No system can promise perfect or consistently accurate signals. Historical digit frequency is not a verified win probability and may not predict the next tick. Verify the selected digit, contract availability and expiry in Deriv before making any independent decision.</p>
+</main>
+<script>
+(() => {
+  const WS_URL = 'wss://api.derivws.com/trading/v1/options/ws/public';
+  const $ = id => document.getElementById(id);
+  let ws = null, symbols = [], candles = [], tickSub = null, activeSymbol = '', lastTick = null, reconnectTimer = null;
+  let signalEndsAt = null, tickDigits = [], digitPrecision = 2, currentMatch = null, lastSettledSignal = null;
+  const historyRows = [];
+  const send = payload => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload)); };
+  const setStatus = (text, state='wait') => {
+    $('status').textContent = text;
+    $('dot').className = 'dot' + (state==='ok'?' ok':state==='bad'?' bad':'');
+    $('connection').textContent = state==='ok'?'Live feed connected':state==='bad'?'Connection issue':'Connecting';
+  };
+  const pick = (obj, paths) => { for (const p of paths) { let v=obj; for (const k of p.split('.')) v=v?.[k]; if(v!==undefined) return v; } };
+  function connect() {
+    clearTimeout(reconnectTimer);
+    if (ws) { try { ws.close(); } catch(e){} }
+    setStatus('Connecting to Deriv public market-data WebSocket…');
+    ws = new WebSocket(WS_URL);
+    ws.onopen = () => {
+      setStatus('Connected. Loading currently active markets…','ok');
+      send({active_symbols:'brief', req_id:1});
+    };
+    ws.onmessage = ev => {
+      let d; try { d=JSON.parse(ev.data); } catch(e) { return; }
+      if (d.error) { $('status').textContent = 'Deriv API: ' + (d.error.message || 'Request error'); return; }
+      const msg = d.data || d;
+      const active = pick(msg,['active_symbols','data.active_symbols']);
+      if (Array.isArray(active)) {
+        symbols = active.filter(x => x && (x.underlying_symbol || x.symbol));
+        symbols.sort((a,b)=>String(a.underlying_symbol_name||a.display_name||a.underlying_symbol||a.symbol).localeCompare(String(b.underlying_symbol_name||b.display_name||b.underlying_symbol||b.symbol)));
+        const sel=$('market'); sel.innerHTML='';
+        for(const s of symbols) {
+          const code=s.underlying_symbol||s.symbol, name=s.underlying_symbol_name||s.display_name||code;
+          const o=document.createElement('option'); o.value=code; o.textContent=`${name} · ${code}`; sel.appendChild(o);
+        }
+        if(!symbols.length) { setStatus('Connected, but Deriv returned no active symbols. Try reconnecting.','bad'); return; }
+        $('refresh').disabled=false; setStatus(`Loaded ${symbols.length} active symbols. Choose a market to start analysis.`,'ok');
+        if(!activeSymbol) chooseMarket(sel.value);
+        return;
+      }
+      const cf = pick(msg,['contracts_for.available','contracts_for.contracts','available']);
+      if (Array.isArray(cf) && d.msg_type==='contracts_for') renderContracts(cf);
+      const tickHistory = pick(msg,['history.prices','prices']);
+      if (Array.isArray(tickHistory)) {
+        tickDigits = tickHistory.map(v=>digitFromQuote(v)).filter(v=>v>=0).slice(-500);
+        analyseDigits();
+      }
+      const tick = pick(msg,['tick','tick.tick']);
+      if (tick && (tick.symbol || tick.quote!==undefined)) {
+        const q=Number(tick.quote); if(Number.isFinite(q)) {
+          lastTick=q; const d=digitFromQuote(tick.quote); if(d>=0){tickDigits.push(d);if(tickDigits.length>500)tickDigits.shift();analyseDigits();}
+          $('price').textContent=q.toLocaleString(undefined,{maximumFractionDigits:8});
+          const tickEpoch = Number(tick.epoch) || Date.now()/1000;
+          $('priceTime').textContent=new Date(tickEpoch*1000).toLocaleTimeString();
+          if (currentMatch && signalEndsAt && Date.now() >= signalEndsAt) settleMatch();
+          updateExpiryTimer();
+        }
+      }
+      const hist = pick(msg,['candles','history.candles']);
+      if(Array.isArray(hist) && hist.length) {
+        candles=hist.map(c=>({open:+c.open,high:+c.high,low:+c.low,close:+c.close,epoch:+c.epoch})).filter(c=>[c.open,c.high,c.low,c.close].every(Number.isFinite));
+        analyse();
+      }
+      // Some API responses expose the contract list under a nested contracts_for key.
+      if (msg.contracts_for && Array.isArray(msg.contracts_for.available)) renderContracts(msg.contracts_for.available);
+    };
+    ws.onerror = () => setStatus('WebSocket error. Check your internet connection and reconnect.','bad');
+    ws.onclose = () => { setStatus('Feed disconnected. Tap Connect live market data to reconnect.','bad'); };
+  }
+  function chooseMarket(symbol) {
+    if(!symbol) return;
+    activeSymbol=symbol; candles=[]; tickDigits=[]; lastTick=null; signalEndsAt=null; currentMatch=null; lastSettledSignal=null;
+    const meta=symbols.find(x=>(x.underlying_symbol||x.symbol)===symbol);
+    const pip=Number(meta?.pip);
+    digitPrecision=Number.isFinite(pip)&&pip>0?Math.max(0,Math.min(10,Math.round(-Math.log10(pip)))):2;
+    $('matchSignal').textContent='WAIT'; $('predictedDigit').textContent='—'; $('entrySpot').textContent='—'; $('entryDigit').textContent='Waiting for signal'; $('exitSpot').textContent='—'; $('exitDigit').textContent='Recorded at 20-second expiry'; $('lastDigit').textContent='—';
+    $('matchDetail').textContent='Collecting tick sample'; $('matchScore').textContent='No qualifying signal';
+    $('expiryTimer').textContent='Waiting for live tick';
+    $('expiryDetail').textContent='Waiting for a qualifying Matches setup.';
+    $('price').textContent='—'; $('priceTime').textContent='Loading price…';
+    $('contracts').innerHTML='<span class="tag">Loading contracts…</span>'; $('contractCount').textContent='Checking availability…';
+    send({ticks:symbol, subscribe:1, req_id:2});
+    send({ticks_history:symbol, count:500, end:'latest', style:'ticks', req_id:5});
+    send({ticks_history:symbol, count:300, end:'latest', style:'candles', granularity:Number($('timeframe').value), req_id:3});
+    send({contracts_for:symbol, req_id:4});
+    $('chartMeta').textContent=`${symbol} · ${$('timeframe').selectedOptions[0].textContent}`;
+    setStatus(`Streaming ${symbol}; loading candles and supported contract types…`,'ok');
+  }
+  function renderContracts(list) {
+    const host=$('contracts'); host.innerHTML='';
+    const allowed = new Set(['DIGITMATCH']);
+    const digitContracts = list.filter(c => allowed.has(String(c.contract_type || '').toUpperCase()));
+    const unique=[...new Map(digitContracts.map(c=>[c.contract_type,c])).values()];
+    $('contractCount').textContent=`${unique.length} Matches contract type available`;
+    if(!unique.length) { host.textContent='Deriv did not return Matches or Differs for this market.'; return; }
+    for(const c of unique) {
+      const name=c.contract_display||c.contract_type||'Contract';
+      const tag=document.createElement('span'); tag.className='tag'; tag.textContent=name; tag.title=[c.contract_type,c.contract_category_display,c.min_contract_duration,c.max_contract_duration].filter(Boolean).join(' · '); host.appendChild(tag);
+    }
+  }
+  function digitFromQuote(value) {
+    const n=Number(value); if(!Number.isFinite(n)) return -1;
+    const fixed=n.toFixed(digitPrecision);
+    const decimals=fixed.split('.')[1]||'';
+    return decimals.length?Number(decimals.slice(-1)) : Math.abs(Math.trunc(n))%10;
+  }
+  function analyseDigits() {
+    if(!tickDigits.length) return;
+    const last=tickDigits[tickDigits.length-1];
+    $('lastDigit').textContent=String(last);
+    if(tickDigits.length<300) {
+      $('matchSignal').textContent='WAIT'; $('matchSignal').className='value amber';
+      $('matchDetail').textContent=`${tickDigits.length}/300 ticks collected`;
+      $('matchScore').textContent='Need a larger sample';
+      $('signal').textContent='WAIT — collecting tick history'; $('signal').className='signal amber';
+      $('signalReason').textContent='No signal until at least 300 live/recent ticks are available.';
+      return;
+    }
+    if(currentMatch) return;
+    const sample=tickDigits.slice(-500), recent=sample.slice(-100), counts=Array(10).fill(0), recentCounts=Array(10).fill(0);
+    sample.forEach(d=>counts[d]++); recent.forEach(d=>recentCounts[d]++);
+    const ranked=counts.map((count,digit)=>({digit,count,rate:count/sample.length,recentRate:recentCounts[digit]/recent.length})).sort((a,b)=>b.rate-a.rate);
+    const top=ranked[0], second=ranked[1], baseline=0.10;
+    const lift=top.rate-baseline, separation=top.rate-second.rate;
+    const recentLift=top.recentRate-baseline;
+    // Conservative observation filter: sample size, frequency lift, separation, and recent-window confirmation.
+    const qualifies=sample.length>=300 && top.rate>=0.13 && lift>=0.03 && separation>=0.025 && top.recentRate>=0.12 && recentLift>=0.02;
+    const score=Math.max(0,Math.min(99,Math.round(50 + lift*250 + separation*250 + recentLift*150)));
+    $('matchSignal').textContent=qualifies?`MATCH ${top.digit}`:'WAIT';
+    $('matchSignal').className='value '+(qualifies?'green':'amber');
+    $('matchDetail').textContent=`Top digit ${top.digit}: ${(top.rate*100).toFixed(1)}% of ${sample.length} ticks; last 100: ${(top.recentRate*100).toFixed(1)}%.`;
+    $('matchScore').textContent=qualifies?`Filter score ${score}/100 · historical statistic, not win probability`:`Filter not met · top digit ${(top.rate*100).toFixed(1)}%, lead ${(separation*100).toFixed(1)} points`;
+    $('digitStats').textContent=`500-tick window · top digit ${top.digit}; next ${second.digit}. A signal requires a clear lead and confirmation in the latest 100 ticks.`;
+    if(!qualifies) {
+      $('signal').textContent='WAIT — NO QUALIFYING MATCH'; $('signal').className='signal amber';
+      $('signalReason').textContent='The statistical filters are not strong enough. No prediction is issued; wait for better evidence.';
+      return;
+    }
+    if(!Number.isFinite(lastTick)) return;
+    currentMatch={digit:top.digit,entryQuote:lastTick,entryDigit:last,startedAt:Date.now(),score,market:activeSymbol};
+    signalEndsAt=Date.now()+20000;
+    $('predictedDigit').textContent=String(top.digit);
+    $('entrySpot').textContent=Number(lastTick).toFixed(digitPrecision);
+    $('entryDigit').textContent=`Entry last digit: ${last}`;
+    $('exitSpot').textContent='Pending'; $('exitDigit').textContent='Pending';
+    $('matchSignal').textContent=`MATCH ${top.digit}`; $('matchSignal').className='value green';
+    $('signal').textContent=`MATCH ${top.digit} · 20s`; $('signal').className='signal green';
+    $('signalReason').textContent=`Qualifying historical pattern on ${activeSymbol}. Entry digit is informational; the result is determined only by whether the exit digit equals ${top.digit}.`;
+    $('expiryDetail').textContent='20-second Matches analysis window. At expiry, compare the latest exit tick digit with the predicted digit.';
+    addHistory('SIGNAL', top.digit, score);
+    updateExpiryTimer();
+  }
+  function addHistory(result, digit, score) {
+    const row={time:new Date().toLocaleTimeString(),market:activeSymbol,direction:`MATCH ${digit} · ${result}`,confidence:`${score}/100`,rsi:'—'};
+    historyRows.unshift(row); historyRows.splice(10);
+    $('history').innerHTML=historyRows.map(x=>`<tr><td>${x.time}</td><td>${x.market}</td><td>${x.direction}</td><td>${x.confidence}</td><td>${x.rsi}</td></tr>`).join('');
+  }
+  function settleMatch() {
+    if(!currentMatch) return;
+    const exitQuote=lastTick;
+    if(!Number.isFinite(exitQuote)) { $('expiryDetail').textContent='EXPIRED / WAIT — no exit tick was available to verify the result.'; currentMatch=null; signalEndsAt=null; return; }
+    const exitDigit=digitFromQuote(exitQuote), win=exitDigit===currentMatch.digit;
+    $('exitSpot').textContent=Number(exitQuote).toFixed(digitPrecision);
+    $('exitDigit').textContent=`Exit digit: ${exitDigit} · ${win?'WIN':'LOSS'}`;
+    $('exitDigit').className='note '+(win?'green':'red');
+    $('signal').textContent=`${win?'MATCH RESULT: WIN':'MATCH RESULT: LOSS'}`; $('signal').className='signal '+(win?'green':'red');
+    $('expiryTimer').textContent='EXPIRED'; $('expiryTimer').className='value red';
+    $('expiryDetail').textContent=`20 seconds completed. Predicted ${currentMatch.digit}; exit digit ${exitDigit}.`;
+    addHistory(win?'WIN':'LOSS',currentMatch.digit,currentMatch.score);
+    lastSettledSignal=currentMatch; currentMatch=null; signalEndsAt=null;
+  }
+  const ema = (a,n) => { if(a.length<n) return NaN; const k=2/(n+1); let v=a.slice(0,n).reduce((x,y)=>x+y,0)/n; for(let i=n;i<a.length;i++) v=a[i]*k+v*(1-k); return v; };
+  function rsi(a,n=14) {
+    if(a.length<n+1) return NaN; let g=0,l=0;
+    for(let i=a.length-n;i<a.length;i++){const d=a[i]-a[i-1]; if(d>0)g+=d;else l-=d;}
+    if(l===0) return 100; const rs=(g/n)/(l/n); return 100-100/(1+rs);
+  }
+  function macd(a) {
+    if(a.length<35) return NaN;
+    const fast=[],slow=[];
+    for(let i=0;i<a.length;i++){fast.push(ema(a.slice(0,i+1),12));slow.push(ema(a.slice(0,i+1),26));}
+    return fast.at(-1)-slow.at(-1);
+  }
+  function atr(cs,n=14) {
+    if(cs.length<n+1)return NaN; const tr=[];
+    for(let i=1;i<cs.length;i++) tr.push(Math.max(cs[i].high-cs[i].low,Math.abs(cs[i].high-cs[i-1].close),Math.abs(cs[i].low-cs[i-1].close)));
+    return tr.slice(-n).reduce((a,b)=>a+b,0)/n;
+  }
+  function updateExpiryTimer() {
+    if (!currentMatch || !signalEndsAt) {
+      if (!currentMatch && $('expiryTimer').textContent!=='EXPIRED') $('expiryTimer').textContent='WAIT';
+      return;
+    }
+    const remaining=Math.max(0,signalEndsAt-Date.now());
+    if(remaining<=0){ settleMatch(); return; }
+    $('expiryTimer').textContent=`00:${String(Math.ceil(remaining/1000)).padStart(2,'0')}`;
+    $('expiryTimer').className='value amber';
+  }
+  setInterval(updateExpiryTimer, 200);
+
+  function analyse() {
+    if(candles.length<30) { $('signalReason').textContent=`Received ${candles.length} candles for trend context. Digit signals require at least 200 ticks.`; drawChart(); return; }
+    const closes=candles.map(c=>c.close), e9=ema(closes,9),e21=ema(closes,21), rv=rsi(closes), m=macd(closes), av=atr(candles);
+    const last=candles.at(-1), prev=candles.at(-2), recent=candles.slice(-20);
+    const support=Math.min(...recent.map(c=>c.low)), resistance=Math.max(...recent.map(c=>c.high));
+    const bullish=e9>e21, macdBull=m>0, candleBull=last.close>last.open, momentum=closes.at(-1)>closes.at(-4);
+    let score=0; score+=bullish?1:-1; score+=macdBull?1:-1; score+=momentum?1:-1; score+=candleBull?0.5:-0.5;
+    const direction=score>0?'BULLISH':score<0?'BEARISH':'NEUTRAL';
+    const confidence=Math.round(Math.min(95,50+Math.abs(score)*10+(Math.abs(rv-50)>15?5:0)));
+    const threshold=Number($('threshold').value);
+    const signal=confidence>=threshold && direction!=='NEUTRAL' ? (direction==='BULLISH'?'BULLISH TREND':'BEARISH TREND') : 'WAIT';
+    $('direction').textContent=direction; $('direction').className='value '+(direction==='BULLISH'?'green':direction==='BEARISH'?'red':'amber');
+    $('emaText').textContent=`EMA 9: ${e9.toFixed(5)} · EMA 21: ${e21.toFixed(5)}`;
+    $('rsi').textContent=rv.toFixed(1); $('confidence').textContent=confidence+'%'; $('confidenceText').textContent='Rule-based score · not win probability';
+    if(tickDigits.length<300){$('signal').textContent='WAIT — collecting digit ticks';$('signal').className='signal amber';}
+    $('signalReason').textContent=`${direction.toLowerCase()} structure from EMA, MACD, recent momentum and candle body. ${rv<30?'RSI is oversold; reversal risk is elevated.':rv>70?'RSI is overbought; pullback risk is elevated.':'RSI is between 30 and 70.'}`;
+    $('support').textContent=support.toLocaleString(undefined,{maximumFractionDigits:8}); $('resistance').textContent=resistance.toLocaleString(undefined,{maximumFractionDigits:8});
+    $('macd').textContent=m.toFixed(6); $('atr').textContent=av.toFixed(6);
+    $('candle').textContent=last.close>last.open?'Bullish':last.close<last.open?'Bearish':'Doji';
+    $('indicators').innerHTML='';
+    [`EMA: ${bullish?'Bullish':'Bearish'}`,`RSI: ${rv.toFixed(1)}`,`MACD: ${macdBull?'Positive':'Negative'}`,`Momentum: ${momentum?'Up':'Down'}`,`Candle: ${last.close>last.open?'Bullish':last.close<last.open?'Bearish':'Doji'}`].forEach(t=>{const s=document.createElement('span');s.className='tag';s.textContent=t;$('indicators').appendChild(s);});
+    if(false) {
+      const row={time:new Date().toLocaleTimeString(),market:activeSymbol,direction:signal,confidence:confidence+'%',rsi:rv.toFixed(1)};
+      const prevRow=historyRows[0]; if(!prevRow || prevRow.direction!==row.direction || prevRow.market!==row.market) historyRows.unshift(row);
+      historyRows.splice(10);
+      $('history').innerHTML=historyRows.map(x=>`<tr><td>${x.time}</td><td>${x.market}</td><td>${x.direction}</td><td>${x.confidence}</td><td>${x.rsi}</td></tr>`).join('');
+    }
+    drawChart();
+  }
+  function drawChart() {
+    const c=$('chart'),ctx=c.getContext('2d'),w=c.width,h=c.height; ctx.clearRect(0,0,w,h);
+    ctx.strokeStyle='#263650';ctx.lineWidth=1;
+    for(let i=1;i<5;i++){const y=i*h/5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+    if(!candles.length)return;
+    const data=candles.slice(-100),min=Math.min(...data.map(x=>x.low)),max=Math.max(...data.map(x=>x.high)),range=max-min||1;
+    const xstep=w/data.length;
+    data.forEach((v,i)=>{const x=i*xstep+xstep/2,yo=h-(v.open-min)/range*h,yc=h-(v.close-min)/range*h,yh=h-(v.high-min)/range*h,yl=h-(v.low-min)/range*h;const up=v.close>=v.open;ctx.strokeStyle=up?'#27c981':'#ff6684';ctx.fillStyle=ctx.strokeStyle;ctx.beginPath();ctx.moveTo(x,yh);ctx.lineTo(x,yl);ctx.stroke();const top=Math.min(yo,yc),height=Math.max(2,Math.abs(yc-yo));ctx.fillRect(x-xstep*.28,top,xstep*.56,height);});
+  }
+  $('connect').addEventListener('click',connect);
+  $('refresh').addEventListener('click',()=>{if(activeSymbol)chooseMarket(activeSymbol);});
+  $('market').addEventListener('change',e=>chooseMarket(e.target.value));
+  $('timeframe').addEventListener('change',()=>{if(activeSymbol)chooseMarket(activeSymbol);});
+  $('threshold').addEventListener('change',analyse);
+  window.addEventListener('online',()=>{if(!ws||ws.readyState!==WebSocket.OPEN)connect();});
+  connect();
+})();
+</script>
+</body>
+</html>
